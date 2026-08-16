@@ -1,0 +1,23 @@
+id = "allieb/razer-lighting"
+name = "Razer Lighting"
+version = "0.1.0"
+plugin_api = 19
+author = "Allie B"
+license = "MIT"
+dependencies = ["curl"]
+tags = ["bar", "rgb", "keyboard", "razer"]
+icon = "keyboard"
+description = "Quick lighting presets for the BlackWidow V4 Pro 75% through razer-keyboard-ui."
+
+[[panel]]
+id = "presets"
+entry = "presets.luau"
+width = 380
+height = 380
+placement = "floating"
+position = "center"
+keyboard_focus = "on_demand"
+
+[[widget]]
+id = "bar"
+entry = "widget.luau"
