@@ -7,12 +7,14 @@ import {
   CheckRounded,
   ChevronLeftRounded,
   ChevronRightRounded,
+  CloseRounded,
   ColorLensRounded,
   ContentCopyRounded,
   DashboardRounded,
   DeleteRounded,
   DeviceHubRounded,
   DownloadRounded,
+  EditRounded,
   GradientRounded,
   GraphicEqRounded,
   HealthAndSafetyRounded,
@@ -30,6 +32,7 @@ import {
   StorageRounded,
   SyncRounded,
   TuneRounded,
+  TvRounded,
   UploadRounded,
   UsbRounded,
   VisibilityRounded,
@@ -64,6 +67,7 @@ import {
   Switch,
   Tab,
   Tabs,
+  TextField,
   ThemeProvider,
   ToggleButton,
   ToggleButtonGroup,
@@ -73,7 +77,7 @@ import {
 } from "@mui/material";
 import type { SvgIconComponent } from "@mui/icons-material";
 import { alpha, createTheme } from "@mui/material/styles";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 type EffectId =
@@ -92,7 +96,7 @@ type EffectId =
   | "ambient"
   | "direct";
 
-type NavId = "dashboard" | "effects" | "matrix" | "lightbar" | "profiles" | "device";
+type NavId = "dashboard" | "effects" | "matrix" | "lightbar" | "oled" | "profiles" | "device";
 
 type Effect = {
   id: EffectId;
@@ -119,6 +123,14 @@ type Profile = {
   primaryColor: string;
   secondaryColor: string;
   lightbarLinked: boolean;
+  speed?: number;
+};
+
+type ApiProfiles = {
+  ok: boolean;
+  profiles: Profile[];
+  activeProfileId: string;
+  seeded: boolean;
 };
 
 type ApiStatus = {
@@ -127,6 +139,7 @@ type ApiStatus = {
   deviceName: string;
   elevation: string;
   realEffects: EffectId[];
+  oled?: { bin: string; available: boolean };
 };
 
 type ApiDevice = {
@@ -165,6 +178,7 @@ const navItems: Array<{ id: NavId; label: string; icon: SvgIconComponent }> = [
   { id: "effects", label: "Effects", icon: AutoAwesomeRounded },
   { id: "matrix", label: "Keyboard Matrix", icon: KeyboardRounded },
   { id: "lightbar", label: "Lightbar", icon: LayersRounded },
+  { id: "oled", label: "OLED", icon: TvRounded },
   { id: "profiles", label: "Profiles", icon: SaveRounded },
   { id: "device", label: "Device", icon: DeviceHubRounded },
 ];
@@ -186,9 +200,13 @@ const viewDetails: Record<NavId, { title: string; description: string }> = {
     title: "Lightbar",
     description: "Select underglow LEDs and include them with the main Apply Lighting action.",
   },
+  oled: {
+    title: "OLED Display",
+    description: "Control the 2\" screen: on/off, brightness, and the home-screen mode.",
+  },
   profiles: {
     title: "Profiles",
-    description: "Load, save, duplicate, and remove browser-local lighting profiles.",
+    description: "Load, save, duplicate, and remove saved lighting profiles.",
   },
   device: {
     title: "Device",
@@ -473,6 +491,7 @@ const defaultProfiles: Profile[] = [
     primaryColor: "#00d5ff",
     secondaryColor: "#ffd166",
     lightbarLinked: false,
+    speed: 56,
   },
   {
     id: "rainbow",
@@ -1289,7 +1308,7 @@ function DashboardPanel({
               value={connection === "wireless" ? "HyperSpeed HID path" : "USB HID path"}
             />
             <DetailTile icon={LayersRounded} label="Lighting zones" value="Keyboard matrix, left underglow, right underglow" />
-            <DetailTile icon={OfflineBoltRounded} label="Not included" value="OLED graphics, macros, firmware, key remapping" />
+            <DetailTile icon={OfflineBoltRounded} label="Not included" value="OLED image/GIF upload, macros, firmware, key remapping" />
           </Box>
         </CardContent>
       </Card>
@@ -1592,6 +1611,8 @@ function ProfilesPanel({
   activeProfileId,
   onLoad,
   onSave,
+  onSaveAsNew,
+  onRename,
   onDuplicate,
   onDelete,
   onToast,
@@ -1600,26 +1621,82 @@ function ProfilesPanel({
   activeProfileId: string;
   onLoad: (profile: Profile) => void;
   onSave: () => void;
+  onSaveAsNew: (name: string) => void;
+  onRename: (id: string, name: string) => void;
   onDuplicate: () => void;
   onDelete: (id: string) => void;
   onToast: (message: string) => void;
 }) {
+  const [newName, setNewName] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+
+  const submitNew = () => {
+    if (!newName.trim()) {
+      return;
+    }
+    onSaveAsNew(newName);
+    setNewName("");
+  };
+
+  const beginRename = (profile: Profile) => {
+    setEditingId(profile.id);
+    setEditingName(profile.name);
+  };
+
+  const commitRename = () => {
+    if (editingId && editingName.trim()) {
+      onRename(editingId, editingName);
+    }
+    setEditingId(null);
+    setEditingName("");
+  };
+
+  const cancelRename = () => {
+    setEditingId(null);
+    setEditingName("");
+  };
+
   return (
     <Stack gap={2.5}>
-      <SectionCard title="Profiles" description="Mock profile management with persisted browser state." icon={SaveRounded}>
-        <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
-          <Button variant="contained" startIcon={<SaveRounded />} onClick={onSave}>
-            Save Current
-          </Button>
-          <Button variant="outlined" startIcon={<ContentCopyRounded />} onClick={onDuplicate}>
-            Duplicate
-          </Button>
-          <Button variant="outlined" startIcon={<UploadRounded />} onClick={() => onToast("Import dialog mocked")}>
-            Import
-          </Button>
-          <Button variant="outlined" startIcon={<DownloadRounded />} onClick={() => onToast("Export package mocked")}>
-            Export
-          </Button>
+      <SectionCard title="Profiles" description="Saved lighting profiles, stored by the backend." icon={SaveRounded}>
+        <Stack gap={1.5}>
+          <Stack direction={{ xs: "column", sm: "row" }} gap={1} flexWrap="wrap">
+            <Button variant="contained" startIcon={<SaveRounded />} onClick={onSave}>
+              Save Current
+            </Button>
+            <Button variant="outlined" startIcon={<ContentCopyRounded />} onClick={onDuplicate}>
+              Duplicate
+            </Button>
+            <Button variant="outlined" startIcon={<UploadRounded />} onClick={() => onToast("Import dialog mocked")}>
+              Import
+            </Button>
+            <Button variant="outlined" startIcon={<DownloadRounded />} onClick={() => onToast("Export package mocked")}>
+              Export
+            </Button>
+          </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} gap={1} alignItems={{ sm: "center" }}>
+            <TextField
+              size="small"
+              label="New profile name"
+              value={newName}
+              onChange={(event) => setNewName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  submitNew();
+                }
+              }}
+              sx={{ flex: 1, maxWidth: { sm: 320 } }}
+            />
+            <Button
+              variant="contained"
+              startIcon={<SaveRounded />}
+              onClick={submitNew}
+              disabled={!newName.trim()}
+            >
+              Save as New
+            </Button>
+          </Stack>
         </Stack>
       </SectionCard>
 
@@ -1627,14 +1704,100 @@ function ProfilesPanel({
         {profiles.map((profile) => {
           const effect = effects.find((item) => item.id === profile.effectId);
           const active = profile.id === activeProfileId;
+          const isEditing = editingId === profile.id;
 
           return (
-            <Card key={profile.id} sx={{ borderColor: active ? "primary.main" : "rgba(255,255,255,0.08)" }}>
+            <Card
+              key={profile.id}
+              onClick={() => {
+                if (!isEditing) {
+                  onLoad(profile);
+                }
+              }}
+              sx={{
+                cursor: isEditing ? "default" : "pointer",
+                borderColor: active ? "primary.main" : "rgba(255,255,255,0.08)",
+                bgcolor: active ? (theme) => alpha(theme.palette.primary.main, 0.1) : "background.paper",
+                transition: "border-color 120ms, background-color 120ms",
+                "&:hover": {
+                  borderColor: isEditing ? undefined : "primary.main",
+                },
+              }}
+            >
               <CardContent>
                 <Stack gap={1.5}>
                   <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
-                    <Typography variant="h6">{profile.name}</Typography>
-                    {active && <Chip size="small" label="Active" color="primary" />}
+                    {isEditing ? (
+                      <TextField
+                        size="small"
+                        autoFocus
+                        fullWidth
+                        value={editingName}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => setEditingName(event.target.value)}
+                        onBlur={commitRename}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            commitRename();
+                          } else if (event.key === "Escape") {
+                            cancelRename();
+                          }
+                        }}
+                      />
+                    ) : (
+                      <Typography
+                        variant="h6"
+                        sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                      >
+                        {profile.name}
+                      </Typography>
+                    )}
+                    <Stack direction="row" alignItems="center" gap={0.5} sx={{ flexShrink: 0 }}>
+                      {active && !isEditing && <Chip size="small" label="Active" color="primary" />}
+                      {isEditing ? (
+                        <>
+                          <Tooltip title="Save name">
+                            <IconButton
+                              aria-label={`Save name for ${profile.name}`}
+                              size="small"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                commitRename();
+                              }}
+                            >
+                              <CheckRounded fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Cancel">
+                            <IconButton
+                              aria-label="Cancel rename"
+                              size="small"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                cancelRename();
+                              }}
+                            >
+                              <CloseRounded fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </>
+                      ) : (
+                        <Tooltip title="Rename profile">
+                          <IconButton
+                            aria-label={`Rename ${profile.name}`}
+                            size="small"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              beginRename(profile);
+                            }}
+                          >
+                            <EditRounded fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    </Stack>
                   </Stack>
                   <Typography variant="body2" color="text.secondary">
                     {effect?.name ?? "Unknown"} / {profile.brightness}% / {profile.lightbarLinked ? "Synced lightbar" : "Split lightbar"}
@@ -1644,11 +1807,25 @@ function ProfilesPanel({
                     <Box sx={{ width: 28, height: 28, borderRadius: 1, bgcolor: profile.secondaryColor }} />
                   </Stack>
                   <Stack direction="row" gap={1}>
-                    <Button fullWidth variant="contained" onClick={() => onLoad(profile)}>
-                      Load
+                    <Button
+                      fullWidth
+                      variant={active ? "contained" : "outlined"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onLoad(profile);
+                      }}
+                    >
+                      {active ? "Loaded" : "Load"}
                     </Button>
                     <Tooltip title="Delete profile">
-                      <IconButton aria-label={`Delete ${profile.name}`} onClick={() => onDelete(profile.id)} disabled={profiles.length <= 1}>
+                      <IconButton
+                        aria-label={`Delete ${profile.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDelete(profile.id);
+                        }}
+                        disabled={profiles.length <= 1}
+                      >
                         <DeleteRounded />
                       </IconButton>
                     </Tooltip>
@@ -1704,7 +1881,7 @@ function DevicePanel({
             ["Elevation", apiStatus?.elevation ?? "Unknown"],
             ["Detected device", selectedDevice ? `${selectedDevice.name} at ${selectedDevice.location}` : "Not detected yet"],
             ["Light safety", `Off and pure black are blocked; minimum brightness is ${minimumSafeBrightness}%`],
-            ["Unsupported", "OLED graphics, macro programming, firmware update"],
+            ["Unsupported", "OLED image/GIF upload, macro programming, firmware update"],
           ].map(([label, value]) => (
             <Stack
               key={label}
@@ -1741,6 +1918,384 @@ function DevicePanel({
   );
 }
 
+type ApiOledStatus = {
+  available: boolean;
+  ok?: boolean;
+  bin?: string;
+  selector?: string;
+  selector_name?: string;
+  error?: string;
+  detail?: string;
+};
+
+// Labels reflect what each selector was observed to show on hardware
+// (2026-10-11). Values map to razer-oled's selector bytes.
+type SysInfo = {
+  host: string;
+  cpu: { usage: number | null; temp: number | null };
+  gpu: { usage: number | null; temp: number | null };
+  mem: { usedPct: number; usedGb: number; totalGb: number };
+  load: number;
+  uptime: string;
+  updatedAt: string;
+};
+
+const OLED_W = 232;
+const OLED_H = 64;
+
+function renderStatsFrame(ctx: CanvasRenderingContext2D, info: SysInfo) {
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, OLED_W, OLED_H);
+  ctx.textBaseline = "top";
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 10px monospace";
+  ctx.fillText("PC STATS", 3, 2);
+  ctx.font = "10px monospace";
+  ctx.fillText(info.host, OLED_W - 4 - info.host.length * 6, 2);
+
+  const barX = 128;
+  const barW = OLED_W - barX - 4;
+
+  const row = (y: number, label: string, usage: number | null, temp: number | null) => {
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 11px monospace";
+    ctx.fillText(label, 3, y + 1);
+    ctx.font = "11px monospace";
+    ctx.fillText(`${usage == null ? "--" : String(usage).padStart(3)}%`, 42, y);
+    ctx.fillText(`${temp == null ? "--" : String(temp).padStart(2)}C`, 88, y);
+
+    ctx.fillStyle = "#3a3a3a";
+    ctx.fillRect(barX, y + 3, barW, 7);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(barX, y + 3, Math.round((barW * Math.max(0, Math.min(100, usage ?? 0))) / 100), 7);
+  };
+
+  row(15, "CPU", info.cpu.usage, info.cpu.temp);
+  row(31, "GPU", info.gpu.usage, info.gpu.temp);
+  row(47, "MEM", info.mem.usedPct, null);
+}
+
+function frameTo4bpp(ctx: CanvasRenderingContext2D): Uint8Array {
+  const { data } = ctx.getImageData(0, 0, OLED_W, OLED_H);
+  const out = new Uint8Array((OLED_W / 2) * OLED_H);
+  for (let y = 0; y < OLED_H; y += 1) {
+    for (let x = 0; x < OLED_W; x += 1) {
+      const i = (y * OLED_W + x) * 4;
+      let lum = Math.round((data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) / 17);
+      lum = Math.max(0, Math.min(15, lum));
+      const idx = y * (OLED_W / 2) + (x >> 1);
+      if ((x & 1) === 0) {
+        out[idx] |= lum << 4;
+      } else {
+        out[idx] |= lum;
+      }
+    }
+  }
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
+const oledModeOptions: Array<{ value: string; label: string }> = [
+  { value: "stats", label: "Gamer GIF" }, // 0x01
+  { value: "image", label: "Razer screen" }, // 0x02
+  { value: "0x03", label: "Keyboard stats" },
+  { value: "0x04", label: "Opening animation" },
+  { value: "0x05", label: "Keyboard info" },
+  { value: "0x06", label: "Date" },
+  { value: "0x09", label: "Power-on animation" },
+  { value: "0x07", label: "Blank (0x07)" },
+  { value: "0x08", label: "Blank (0x08)" },
+  { value: "0x0a", label: "Blank (0x0A)" },
+  { value: "0x0b", label: "Blank (0x0B)" },
+  { value: "0x0c", label: "Blank (0x0C)" },
+  { value: "0x0d", label: "Blank (0x0D)" },
+  { value: "0x0e", label: "Blank (0x0E)" },
+];
+
+function OledPanel({ onToast }: { onToast: (message: string) => void }) {
+  const [status, setStatus] = useState<ApiOledStatus | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [brightness, setBrightness] = useState(() => Number(localStorage.getItem("razer-ui-oled-brightness") ?? 80));
+  const [selector, setSelector] = useState("image");
+
+  const refreshStatus = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const response = await fetch("/api/oled/status");
+      const payload = await apiJson<{ ok: boolean; oled: ApiOledStatus }>(response);
+      setStatus(payload.oled);
+    } catch (error) {
+      setStatus({
+        available: false,
+        error: error instanceof Error ? error.message : "OLED status unavailable",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    localStorage.setItem("razer-ui-oled-brightness", String(brightness));
+  }, [brightness]);
+
+  const post = useCallback(
+    async (path: string, body: Record<string, unknown>, label: string) => {
+      setBusy(label);
+      try {
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const payload = await apiJson<{ ok: boolean; error?: { message?: string } }>(response);
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.error?.message ?? `${label} failed`);
+        }
+        onToast(`${label} sent to the OLED`);
+        await refreshStatus();
+      } catch (error) {
+        onToast(error instanceof Error ? error.message : `${label} failed`);
+      } finally {
+        setBusy("");
+      }
+    },
+    [onToast, refreshStatus],
+  );
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [sysInfo, setSysInfo] = useState<SysInfo | null>(null);
+  const [autoStats, setAutoStats] = useState(false);
+  const [pushingStats, setPushingStats] = useState(false);
+
+  const pushStats = useCallback(async () => {
+    setPushingStats(true);
+    try {
+      const response = await fetch("/api/sysinfo");
+      const payload = await apiJson<{ ok: boolean; info: SysInfo }>(response);
+      setSysInfo(payload.info);
+
+      const ctx = canvasRef.current?.getContext("2d");
+      if (!ctx) {
+        throw new Error("canvas unavailable");
+      }
+      renderStatsFrame(ctx, payload.info);
+      const frame = frameTo4bpp(ctx);
+
+      const push = await fetch("/api/oled/frame", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ frame: bytesToBase64(frame), activate: true }),
+      });
+      const result = await apiJson<{ ok: boolean; error?: { message?: string } }>(push);
+      if (!push.ok || !result.ok) {
+        throw new Error(result.error?.message ?? "PC stats push failed");
+      }
+      onToast("PC stats sent to the OLED");
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "PC stats push failed");
+    } finally {
+      setPushingStats(false);
+    }
+  }, [onToast]);
+
+  useEffect(() => {
+    if (!autoStats) {
+      return undefined;
+    }
+    pushStats();
+    const id = window.setInterval(pushStats, 5000);
+    return () => window.clearInterval(id);
+  }, [autoStats, pushStats]);
+
+  const available = Boolean(status?.available);
+  const busyAny = busy !== "" || isLoading;
+
+  return (
+    <Stack gap={2.5}>
+      <SectionCard
+        title="OLED Display"
+        description='The 2" monochrome screen — power and status. Image/GIF upload is not wired up yet.'
+        icon={TvRounded}
+      >
+        <Stack gap={2}>
+          <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+            <Chip color={available ? "success" : "default"} label={available ? "OLED reachable" : "OLED unavailable"} />
+            {status?.selector && (
+              <Chip
+                variant="outlined"
+                label={`Selector ${status.selector}${status.selector_name && status.selector_name !== "unknown" ? ` (${status.selector_name})` : ""}`}
+              />
+            )}
+            <Button
+              size="small"
+              variant="text"
+              startIcon={<SyncRounded />}
+              onClick={refreshStatus}
+              disabled={busyAny}
+            >
+              {isLoading ? "Checking..." : "Re-read status"}
+            </Button>
+          </Stack>
+
+          {!available && (
+            <Typography variant="body2" color="text.secondary">
+              {status?.error ??
+                status?.detail ??
+                "Could not read the OLED. Is the keyboard attached to this machine and the razer-oled helper built?"}
+            </Typography>
+          )}
+
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <Button
+              variant="contained"
+              startIcon={<LightModeRounded />}
+              onClick={() => post("/api/oled/mode", { mode: "on" }, "OLED on")}
+              disabled={busyAny}
+            >
+              {busy === "OLED on" ? "Sending..." : "Turn on"}
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<PowerSettingsNewRounded />}
+              onClick={() => post("/api/oled/mode", { mode: "off" }, "OLED off")}
+              disabled={busyAny}
+            >
+              {busy === "OLED off" ? "Sending..." : "Blank (off)"}
+            </Button>
+          </Stack>
+        </Stack>
+      </SectionCard>
+
+      <SectionCard
+        title="Brightness"
+        description="OLED backlight level. Independent of the keyboard lighting brightness."
+        icon={BoltRounded}
+      >
+        <Stack gap={1.5}>
+          <Typography variant="body2" color="text.secondary">
+            {brightness}%
+          </Typography>
+          <Slider
+            value={brightness}
+            min={1}
+            max={100}
+            onChange={(_, value) => setBrightness(value as number)}
+            disabled={busyAny}
+            aria-label="OLED brightness"
+          />
+          <Box>
+            <Button
+              variant="contained"
+              onClick={() => post("/api/oled/brightness", { percent: brightness }, "OLED brightness")}
+              disabled={busyAny}
+            >
+              {busy === "OLED brightness" ? "Sending..." : "Set brightness"}
+            </Button>
+          </Box>
+        </Stack>
+      </SectionCard>
+
+      <SectionCard
+        title="Home Screen"
+        description="Pick what the display shows. Names come from what was seen on the panel; the 'Blank' entries show nothing."
+        icon={PaletteRounded}
+      >
+        <Stack gap={1.5}>
+          <FormControl size="small" fullWidth>
+            <InputLabel id="oled-mode-label">Screen</InputLabel>
+            <Select
+              labelId="oled-mode-label"
+              label="Screen"
+              value={selector}
+              onChange={(event) => setSelector(event.target.value as string)}
+              disabled={busyAny}
+            >
+              {oledModeOptions.map((option) => (
+                <MenuItem key={option.value} value={option.value}>
+                  {option.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Box>
+            <Button
+              variant="contained"
+              onClick={() => post("/api/oled/selector", { selector }, "OLED mode")}
+              disabled={busyAny}
+            >
+              {busy === "OLED mode" ? "Sending..." : "Show screen"}
+            </Button>
+          </Box>
+        </Stack>
+      </SectionCard>
+
+      <SectionCard
+        title="PC Stats"
+        description={`Renders live CPU/RAM/temperature onto the ${OLED_W}x${OLED_H} screen (while this window is open).`}
+        icon={MemoryRounded}
+      >
+        <Stack gap={1.5}>
+          <Box
+            component="canvas"
+            ref={canvasRef}
+            width={OLED_W}
+            height={OLED_H}
+            sx={{
+              width: "100%",
+              maxWidth: 464,
+              height: "auto",
+              imageRendering: "pixelated",
+              border: "1px solid rgba(255,255,255,0.18)",
+              borderRadius: 1,
+              bgcolor: "#000",
+            }}
+          />
+          <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center">
+            <Button
+              variant="contained"
+              startIcon={<UploadRounded />}
+              onClick={pushStats}
+              disabled={pushingStats || busyAny}
+            >
+              {pushingStats ? "Sending..." : "Push stats"}
+            </Button>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={autoStats}
+                  onChange={(event) => setAutoStats(event.target.checked)}
+                  disabled={busyAny}
+                />
+              }
+              label="Auto (5s)"
+            />
+            {sysInfo && (
+              <Typography variant="caption" color="text.secondary">
+                {sysInfo.host} · CPU {sysInfo.cpu.usage ?? "--"}%/{sysInfo.cpu.temp ?? "--"}C ·
+                GPU {sysInfo.gpu.usage ?? "--"}%/{sysInfo.gpu.temp ?? "--"}C · mem {sysInfo.mem.usedPct}%
+              </Typography>
+            )}
+          </Stack>
+        </Stack>
+      </SectionCard>
+    </Stack>
+  );
+}
+
 function App() {
   const [nav, setNav] = useState<NavId>("dashboard");
   const [effectId, setEffectId] = useState<EffectId>(() => safeEffectId(localStorage.getItem("razer-ui-effect") as EffectId | null));
@@ -1766,6 +2321,7 @@ function App() {
     return newDefaults.length > 0 ? [...savedProfiles, ...newDefaults] : savedProfiles;
   });
   const [activeProfileId, setActiveProfileId] = useState(() => localStorage.getItem("razer-ui-active-profile") ?? defaultProfiles[0].id);
+  const [profilesReady, setProfilesReady] = useState(false);
   const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null);
   const [selectedDevice, setSelectedDevice] = useState<ApiDevice | null>(null);
   const [batteryStatus, setBatteryStatus] = useState<ApiBatteryStatus | null>(null);
@@ -1789,9 +2345,98 @@ function App() {
     localStorage.setItem("razer-ui-secondary", secondaryColor);
     localStorage.setItem("razer-ui-brightness", String(brightness));
     localStorage.setItem("razer-ui-speed", String(speed));
+  }, [accentColor, brightness, effectId, primaryColor, secondaryColor, speed]);
+
+  // Profiles are owned by the backend (see profiles-store.mjs) so the Omarchy
+  // quick-apply menu can read the same list. Load them on mount, migrating a
+  // pre-backend localStorage copy up exactly once. If the backend is
+  // unreachable we keep the localStorage-seeded state and stay offline.
+  useEffect(() => {
+    let cancelled = false;
+
+    const migrateFromLocalStorage = async (fallbackActiveId: string) => {
+      const localRaw = localStorage.getItem("razer-ui-profiles");
+      if (!localRaw || localStorage.getItem("razer-ui-profiles-migrated") === "1") {
+        return false;
+      }
+
+      let localProfiles: Profile[];
+      try {
+        localProfiles = JSON.parse(localRaw) as Profile[];
+      } catch {
+        return false;
+      }
+      if (!Array.isArray(localProfiles) || localProfiles.length === 0) {
+        return false;
+      }
+
+      const localActiveId = localStorage.getItem("razer-ui-active-profile") ?? localProfiles[0]?.id ?? fallbackActiveId;
+      const put = await fetch("/api/profiles", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ profiles: localProfiles, activeProfileId: localActiveId }),
+      });
+      const putPayload = await apiJson<ApiProfiles>(put);
+      if (!put.ok || !putPayload.ok) {
+        return false;
+      }
+
+      localStorage.setItem("razer-ui-profiles-migrated", "1");
+      if (!cancelled) {
+        setProfiles(putPayload.profiles);
+        setActiveProfileId(putPayload.activeProfileId);
+      }
+      return true;
+    };
+
+    const loadProfiles = async () => {
+      try {
+        const response = await fetch("/api/profiles");
+        const payload = await apiJson<ApiProfiles>(response);
+        if (!response.ok || !payload.ok) {
+          throw new Error("profiles unavailable");
+        }
+
+        const migrated = payload.seeded ? await migrateFromLocalStorage(payload.activeProfileId).catch(() => false) : false;
+        if (!migrated && !cancelled) {
+          setProfiles(payload.profiles);
+          setActiveProfileId(payload.activeProfileId);
+        }
+      } catch {
+        // Backend down: keep the localStorage-seeded profiles, don't sync back.
+      } finally {
+        if (!cancelled) {
+          setProfilesReady(true);
+        }
+      }
+    };
+
+    loadProfiles();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Once loaded, push profile edits back to the backend (debounced) and keep a
+  // localStorage mirror as an offline cache.
+  useEffect(() => {
+    if (!profilesReady) {
+      return;
+    }
+
     localStorage.setItem("razer-ui-profiles", JSON.stringify(profiles));
     localStorage.setItem("razer-ui-active-profile", activeProfileId);
-  }, [accentColor, activeProfileId, brightness, effectId, primaryColor, profiles, secondaryColor, speed]);
+
+    const handle = window.setTimeout(() => {
+      fetch("/api/profiles", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ profiles, activeProfileId }),
+      }).catch(() => {});
+    }, 500);
+
+    return () => window.clearTimeout(handle);
+  }, [profiles, activeProfileId, profilesReady]);
 
   const refreshDevices = async () => {
     setIsLoadingDevices(true);
@@ -1893,6 +2538,9 @@ function App() {
     setPrimaryColor(safeColor(profile.primaryColor));
     setSecondaryColor(profile.secondaryColor);
     setLightbarLinked(profile.lightbarLinked);
+    if (typeof profile.speed === "number" && Number.isFinite(profile.speed)) {
+      setSpeed(profile.speed);
+    }
     setSnackbar(`${profile.name} loaded`);
   };
 
@@ -1905,6 +2553,7 @@ function App() {
       primaryColor: safeColor(primaryColor),
       secondaryColor,
       lightbarLinked,
+      speed,
     };
 
     setProfiles((current) =>
@@ -1924,11 +2573,46 @@ function App() {
       primaryColor: safeColor(primaryColor),
       secondaryColor,
       lightbarLinked,
+      speed,
     };
 
     setProfiles((current) => [...current, copy]);
     setActiveProfileId(copy.id);
     setSnackbar(`${copy.name} created`);
+  };
+
+  const renameProfile = (id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    setProfiles((current) =>
+      current.map((profile) => (profile.id === id ? { ...profile, name: trimmed } : profile)),
+    );
+    setSnackbar(`Renamed to ${trimmed}`);
+  };
+
+  const saveAsNewProfile = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const created: Profile = {
+      id: `profile-${Date.now()}`,
+      name: trimmed,
+      effectId: safeEffectId(effectId),
+      brightness: safeBrightness(brightness),
+      primaryColor: safeColor(primaryColor),
+      secondaryColor,
+      lightbarLinked,
+      speed,
+    };
+
+    setProfiles((current) => [...current, created]);
+    setActiveProfileId(created.id);
+    setSnackbar(`${trimmed} created`);
   };
 
   const deleteProfile = (id: string) => {
@@ -2067,12 +2751,15 @@ function App() {
         onLightbarColors={setLightbarColors}
       />
     ),
+    oled: <OledPanel onToast={setSnackbar} />,
     profiles: (
       <ProfilesPanel
         profiles={profiles}
         activeProfileId={activeProfileId}
         onLoad={loadProfile}
         onSave={saveCurrentProfile}
+        onSaveAsNew={saveAsNewProfile}
+        onRename={renameProfile}
         onDuplicate={duplicateCurrentProfile}
         onDelete={deleteProfile}
         onToast={setSnackbar}

@@ -1,3 +1,5 @@
 # OpenRGB access for Razer BlackWidow V4 Pro 75%
-SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="02b3", TAG+="uaccess", TAG+="Razer_Blackwidow_V4_Pro_75_Wired"
-SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="02b4", TAG+="uaccess", TAG+="Razer_Blackwidow_V4_Pro_75_Wireless"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1532", ATTR{idProduct}=="02b3", TAG+="uaccess", TAG+="Razer_Blackwidow_V4_Pro_75_Wired"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="02b3", TAG+="uaccess", TAG+="Razer_Blackwidow_V4_Pro_75_Wired"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1532", ATTR{idProduct}=="02b4", TAG+="uaccess", TAG+="Razer_Blackwidow_V4_Pro_75_Wireless"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="02b4", TAG+="uaccess", TAG+="Razer_Blackwidow_V4_Pro_75_Wireless"

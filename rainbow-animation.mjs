@@ -4,6 +4,19 @@ const FRAME_INTERVAL_MS = 70;
 const SLOWEST_CYCLE_MS = 60000;
 const FASTEST_CYCLE_MS = 5000;
 
+// The reference python-openrazer script this effect is modeled on spread one
+// full hue rotation across however many physical rows its keyboard had
+// (`hue = row / rows + offset`), so adjacent rows only differed by a few
+// degrees and read as a smooth wash. This keyboard only has 6 rows
+// (TOTAL_ROWS below), so using the same formula with rows=6 spends a full
+// 360deg over just 6 steps - a hard 60deg jump per row that reads as
+// distinct stripes instead of a gradient. Spreading the hue rotation across
+// a larger virtual row count keeps every real row-to-row step gentle while
+// the same 6 rows still cycle through every hue over time as the offset
+// scrolls. Tune to taste: higher = more gradual/subtle, lower = more vivid
+// contrast between rows (6 reproduces the old hard-banded look).
+const GRADIENT_SPAN_ROWS = 14;
+
 function hsvToRgb(hue) {
   const h = ((hue % 1) + 1) % 1;
   const i = Math.floor(h * 6);
@@ -58,6 +71,16 @@ export function createRainbowAnimation({ sdkClient, deviceNameSubstring }) {
     }
   }
 
+  // Forces the next start() to re-resolve the device index and re-fetch the
+  // LED list instead of trusting the cached ones. Needed after the
+  // persistent `openrgb --server` process is restarted (see server.mjs's
+  // SDK-server health restart) - the new process could in principle
+  // enumerate devices in a different order.
+  function resetDeviceCache() {
+    deviceIndex = null;
+    ledIndexToRow = null;
+  }
+
   async function start(speedPercent, brightnessPercent) {
     stop();
     await ensureReady();
@@ -69,7 +92,7 @@ export function createRainbowAnimation({ sdkClient, deviceNameSubstring }) {
     const tick = async () => {
       const rowColors = [];
       for (let row = 0; row < TOTAL_ROWS; row++) {
-        const hue = row / TOTAL_ROWS + offset;
+        const hue = row / GRADIENT_SPAN_ROWS + offset;
         const [r, g, b] = hsvToRgb(hue);
         rowColors.push([
           Math.round(r * brightnessScale),
@@ -101,5 +124,5 @@ export function createRainbowAnimation({ sdkClient, deviceNameSubstring }) {
     return timer !== null;
   }
 
-  return { start, stop, isRunning };
+  return { start, stop, isRunning, resetDeviceCache };
 }

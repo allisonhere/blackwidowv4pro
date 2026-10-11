@@ -22,12 +22,27 @@ const OPCODE = {
 };
 
 export class OpenRgbSdkClient {
-  constructor() {
+  constructor(options = {}) {
+    this.host = options.host ?? SDK_HOST;
+    this.port = Number(options.port ?? SDK_PORT);
     this.socket = null;
     this.connected = false;
     this.connectPromise = null;
     this.recvBuffer = Buffer.alloc(0);
     this.waiters = [];
+  }
+
+  // Repoint at a different SDK endpoint. Drops any live connection if the
+  // target changed so the next connect() dials the new port.
+  setEndpoint(host, port) {
+    const nextHost = host ?? this.host;
+    const nextPort = Number(port ?? this.port);
+    if (nextHost === this.host && nextPort === this.port) {
+      return;
+    }
+    this.host = nextHost;
+    this.port = nextPort;
+    this.close();
   }
 
   connect() {
@@ -47,7 +62,7 @@ export class OpenRgbSdkClient {
       };
 
       socket.once("error", onConnectError);
-      socket.connect(SDK_PORT, SDK_HOST, () => {
+      socket.connect(this.port, this.host, () => {
         socket.off("error", onConnectError);
 
         this.socket = socket;

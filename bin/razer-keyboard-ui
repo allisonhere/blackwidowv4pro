@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Open the Razer Keyboard Control app as its own window, starting the backend
+# service first if it is not already running. Focuses an existing window instead
+# of opening a second one.
+set -euo pipefail
+
+PORT="${RAZER_KEYBOARD_UI_PORT:-5180}"
+BASE="http://127.0.0.1:${PORT}"
+WM_CLASS="razer-keyboard-ui"
+# Chromium ignores --class for --app windows and names them after the URL
+# (chrome-127.0.0.1__-Default). Focus by the window title instead, which comes
+# from index.html and is stable.
+WINDOW_TITLE="Razer Keyboard Control"
+
+systemctl --user start razer-keyboard-ui.service 2>/dev/null || true
+
+# Give the backend a moment to come up so the first paint is not a 404.
+for _ in $(seq 1 40); do
+  if curl -sf -m 1 "${BASE}/api/status" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
+done
+
+exec omarchy-launch-or-focus "$WINDOW_TITLE" "omarchy-launch-webapp $BASE --class=$WM_CLASS"

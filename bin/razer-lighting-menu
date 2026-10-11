@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Omarchy quick-apply: pick one saved lighting profile and send it to the
+# keyboard. Backed by razer-keyboard-ui's /api/profiles + /api/profiles/apply.
+set -euo pipefail
+
+PORT="${RAZER_KEYBOARD_UI_PORT:-5180}"
+BASE="http://127.0.0.1:${PORT}"
+
+notify() { notify-send "${@}" 2>/dev/null || true; }
+
+systemctl --user start razer-keyboard-ui.service 2>/dev/null || true
+
+for _ in $(seq 1 25); do
+  curl -sf -m 1 "${BASE}/api/status" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+
+profiles_json=$(curl -sS -m 5 "${BASE}/api/profiles" 2>/dev/null) || {
+  notify -u critical "Razer Lighting" "Backend not reachable on ${BASE}."
+  exit 1
+}
+
+if ! echo "$profiles_json" | jq -e '.ok and (.profiles | length > 0)' >/dev/null 2>&1; then
+  notify -u critical "Razer Lighting" "No saved profiles to apply."
+  exit 1
+fi
+
+# omarchy-menu-select row format is "<glyph>\t<label>\t<subtext>" - the first
+# tab-field is an icon (shown, never returned), the third is optional subtext.
+# A 2-field row is read as "<glyph>\t<label>", so to get a subtext we must send
+# all three. We send a keyboard glyph, the profile name, and an effect/brightness
+# hint; the picker returns "<name>\t<subtext>", and the id is resolved by name.
+GLYPH=$'\xf3\xb0\x8c\x8c' # U+F030C nf-md-keyboard
+
+choice=$(echo "$profiles_json" \
+  | jq -r --arg g "$GLYPH" '.profiles[] | "\($g)\t\(.name)\t\(.effectId), \(.brightness)%"' \
+  | omarchy-menu-select "Apply lighting profile") || exit 0
+
+profile_name=${choice%%$'\t'*}
+profile_id=$(echo "$profiles_json" \
+  | jq -r --arg n "$profile_name" '.profiles[] | select(.name == $n) | .id' \
+  | head -n1)
+
+if [[ -z $profile_id ]]; then
+  notify -u critical "Razer Lighting" "Could not resolve profile: ${profile_name}"
+  exit 1
+fi
+
+response=$(curl -sS -m 20 -X POST "${BASE}/api/profiles/apply" \
+  -H 'content-type: application/json' \
+  --data "$(jq -nc --arg id "$profile_id" '{id: $id}')" 2>/dev/null) || {
+  notify -u critical "Razer Lighting" "Apply request failed."
+  exit 1
+}
+
+if echo "$response" | jq -e '.ok' >/dev/null 2>&1; then
+  notify "Razer Lighting" "Applied: ${profile_name}"
+else
+  message=$(echo "$response" | jq -r '.error.message // "Apply failed."' 2>/dev/null)
+  notify -u critical "Razer Lighting" "$message"
+  exit 1
+fi

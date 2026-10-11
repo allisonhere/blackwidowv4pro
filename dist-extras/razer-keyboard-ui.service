@@ -1,0 +1,17 @@
+[Unit]
+Description=Razer Keyboard Control backend
+After=graphical-session.target
+
+[Service]
+Type=simple
+# install.sh rewrites ExecStart with the resolved node path and the repo path.
+Environment=OPENRGB_BIN=%h/Projects/OpenRGB/build/openrgb
+Environment=OPENRGB_USE_PKEXEC=0
+Environment=PORT=5180
+WorkingDirectory=%h/Projects/razer-keyboard-ui
+ExecStart=/usr/bin/env node server.mjs
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
