@@ -277,6 +277,15 @@ running — resumes it automatically ~4s later using the last-applied speed/brig
 also runs opportunistically if the child has already died when called. This does not
 touch one-shot CLI calls (already covered by `--noautoconnect` above).
 
+**Event-driven restart (2026-10-18):** the hourly restart above blanked the
+keyboard for ~4s every hour, so it is now off by default
+(`OPENRGB_SDK_SERVER_RESTART_MS` re-enables it). Staleness can't be observed
+(fire-and-forget SDK) but its causes can: `reenumeration-watch.mjs` runs
+`udevadm monitor` (Razer vendor 1532 USB add/remove) and `gdbus monitor` on
+logind (`PrepareForSleep(false)` = resume), waits 5s for the events to settle
+(a dock re-enumerates many devices), then calls `restartOpenRgbSdkServer()` at
+most once per minute. The 3-minute device-visibility check stays as a backstop.
+
 **Rainbow resume race (fixed 2026-08-17, ~1h after the health-restart fix shipped):**
 the scheduled health restart above fired for the first time at the 1h mark while
 rainbow was actively running, and the keyboard went black — user-reported ("keyboard

@@ -20,6 +20,7 @@ import {
   setOledSelector,
 } from "./oled.mjs";
 import { getSysInfo } from "./sysinfo.mjs";
+import { watchReenumeration } from "./reenumeration-watch.mjs";
 
 const rootDir = fileURLToPath(new URL(".", import.meta.url));
 const distDir = resolve(rootDir, "dist");
@@ -383,7 +384,14 @@ let lastRainbowParams = null;
 // on this one persistent connection staying valid indefinitely. Bounding
 // that exposure window with a periodic forced restart is the mitigation the
 // original incident writeup called for.
-const sdkServerRestartIntervalMs = Number(process.env.OPENRGB_SDK_SERVER_RESTART_MS ?? 60 * 60 * 1000);
+//
+// Update: the blind hourly restart blanked the keyboard for a few seconds every
+// hour, so it is now off by default (OPENRGB_SDK_SERVER_RESTART_MS, in ms, turns
+// it back on). reenumeration-watch.mjs restarts the server only after the
+// events that cause staleness: a Razer USB device re-enumerating, or resume
+// from sleep.
+const sdkServerRestartIntervalMs = Number(process.env.OPENRGB_SDK_SERVER_RESTART_MS ?? 0);
+let stopReenumerationWatch = null;
 // A freshly (re)spawned openrgb --server needs a few seconds to finish its
 // own hardware detection before it can answer device queries; a single
 // fixed-delay resume attempt was observed to lose this race (see
@@ -1309,9 +1317,18 @@ server.listen(port, host, () => {
   startOpenRgbSdkServer();
   scheduleSdkServerHealthRestarts();
   scheduleSdkServerDeviceChecks();
+  stopReenumerationWatch = watchReenumeration({
+    onSettled: (reason) => {
+      if (resumingRainbow || sdkServerRestartTimer) {
+        return; // a restart/resume is already in flight
+      }
+      restartOpenRgbSdkServer(`USB re-enumeration: ${reason}`);
+    },
+  });
 });
 
 function shutdown() {
+  stopReenumerationWatch?.();
   if (sdkServerHealthTimer) {
     clearInterval(sdkServerHealthTimer);
     sdkServerHealthTimer = null;
